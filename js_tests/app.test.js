@@ -3,6 +3,7 @@ import request from "supertest";
 
 import { createApp } from "../src/app.js";
 import { CircuitBreaker } from "../src/circuit-breaker.js";
+import { Counters } from "../src/counters.js";
 
 // A passthrough concurrency limiter so no real p-limit scheduling happens.
 const passthroughLimit = async () => (fn) => fn();
@@ -84,6 +85,33 @@ describe("createApp operational endpoints", () => {
     expect(res.headers["content-type"]).toContain("text/plain");
     expect(res.text).toContain("steem_lb_requests_total");
     expect(res.text).toContain("# TYPE steem_lb_requests_total counter");
+  });
+
+  test("applies lag eligibility before breaker fail-open selection", async () => {
+    const circuitBreaker = new CircuitBreaker({
+      enabled: true,
+      failureThreshold: 1,
+      cooldownMs: 60000,
+      now: () => 0,
+    });
+    const counters = new Counters();
+    counters.maxJussi = 200;
+    const nodes = ["lagging", "up-to-date"];
+    const app = makeApp(baseConfig({ nodes, max_jussi_number_diff: 10 }), {
+      counters,
+      circuitBreaker,
+      getServerData: async (server) => ({
+        ...healthyNode(server),
+        jussi_number: server === "up-to-date" ? 200 : 100,
+      }),
+    });
+    await app.locals.healthMonitor.refresh();
+    circuitBreaker.recordFailure("up-to-date");
+
+    const res = await request(app).get("/health");
+
+    expect(res.status).toBe(200);
+    expect(res.body.healthy_nodes).toEqual(["up-to-date"]);
   });
 });
 

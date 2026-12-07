@@ -387,6 +387,34 @@ describe("createHealthMonitor", () => {
     expect(circuitBreaker.getState().a).toEqual({ failures: 0, open: false });
   });
 
+  test("preserves fresh probe results for breaker-skipped nodes", async () => {
+    const circuitBreaker = new CircuitBreaker({
+      enabled: true,
+      failureThreshold: 1,
+      cooldownMs: 1000,
+      now: () => 0,
+    });
+    const getServerData = jest.fn(async (server) => nodeData(server));
+    const monitor = makeMonitor({ circuitBreaker, getServerData });
+
+    await monitor.refresh();
+    circuitBreaker.recordFailure("a");
+    getServerData.mockImplementation(async (server) => {
+      if (server === "b") {
+        throw new Error("offline");
+      }
+      return nodeData(server);
+    });
+    await monitor.refresh();
+
+    expect(getServerData.mock.calls.map(([server]) => server)).toEqual([
+      "a",
+      "b",
+      "b",
+    ]);
+    expect(monitor.getHealthyNodes().map((node) => node.server)).toEqual(["a"]);
+  });
+
   test("does not route from expired snapshots", async () => {
     let now = 0;
     const monitor = makeMonitor({ now: () => now, maxAgeMs: 100 });

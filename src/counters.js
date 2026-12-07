@@ -121,7 +121,11 @@ class Counters {
   }
 
   getAccessPercentages() {
-    return calculatePercentage(this.access, this.total);
+    const totalAttempts = [...this.access.values()].reduce(
+      (total, count) => total + count,
+      0,
+    );
+    return calculatePercentage(this.access, totalAttempts);
   }
 
   getErrorPercentages() {

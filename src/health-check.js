@@ -191,6 +191,7 @@ function createHealthMonitor({
   createLimit,
   circuitBreaker,
   orderNodes = (available) => available,
+  isNodeEligible = () => true,
   intervalMs = 5000,
   maxAgeMs = 15000,
   now = Date.now,
@@ -218,10 +219,11 @@ function createHealthMonitor({
     const fresh = snapshot
       .filter(({ checkedAt }) => timestamp - checkedAt < maxAgeMs)
       .map(({ node }) => node);
+    const eligible = fresh.filter(isNodeEligible);
     const available = new Set(
-      circuitBreaker.filterAvailable(fresh.map((node) => node.server)),
+      circuitBreaker.filterAvailable(eligible.map((node) => node.server)),
     );
-    return fresh.filter((node) => available.has(node.server));
+    return eligible.filter((node) => available.has(node.server));
   }
 
   function refresh() {
@@ -239,6 +241,7 @@ function createHealthMonitor({
         Promise.resolve().then(createLimit));
       const results = [];
       const available = circuitBreaker.filterAvailable(nodes);
+      const availableSet = new Set(available);
       await Promise.all(
         orderNodes(available).map((server) =>
           limit(async () => {
@@ -267,7 +270,12 @@ function createHealthMonitor({
         ),
       );
       if (!signal.aborted) {
-        snapshot = results;
+        const timestamp = now();
+        const skipped = snapshot.filter(
+          ({ node, checkedAt }) =>
+            !availableSet.has(node.server) && timestamp - checkedAt < maxAgeMs,
+        );
+        snapshot = [...results, ...skipped];
         lastCompletedAt = now();
       }
     })()

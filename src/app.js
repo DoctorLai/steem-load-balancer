@@ -125,18 +125,14 @@ function createApp(config, deps = {}) {
     maxAgeMs:
       config.healthCheck?.maxAgeMs ??
       healthCheckIntervalMs +
-        timeout * (Math.ceil(nodes.length / (config.plimit ?? 5)) + 1),
+        timeout * (2 * Math.ceil(nodes.length / (config.plimit ?? 5)) + 1),
+    isNodeEligible: (node) =>
+      counters.maxJussi - node.jussi_number <= max_jussi_number_diff,
     logger,
   });
   // Requests that arrive before the first cycle finishes wait for it once.
   const initialHealthCheck = healthMonitor.start();
-  const getHealthyNodes = () =>
-    healthMonitor
-      .getHealthyNodes()
-      .filter(
-        (node) =>
-          counters.maxJussi - node.jussi_number <= max_jussi_number_diff,
-      );
+  const getHealthyNodes = () => healthMonitor.getHealthyNodes();
 
   const app = express();
 

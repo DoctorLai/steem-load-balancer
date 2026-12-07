@@ -89,12 +89,9 @@ describe("Counters", () => {
     await counters.incrementAccess("a");
     await counters.incrementAccess("b");
     await counters.incrementTotal();
-    await counters.incrementTotal();
-    await counters.incrementTotal();
-    await counters.incrementTotal();
     expect(counters.getAccessPercentages()).toEqual({
-      a: { percent: 50, count: 2 },
-      b: { percent: 25, count: 1 },
+      a: { percent: 66.67, count: 2 },
+      b: { percent: 33.33, count: 1 },
     });
   });
 

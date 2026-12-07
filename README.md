@@ -156,7 +156,7 @@ circuitBreaker:
 - timeout: Per-attempt fetch deadline in milliseconds, including receipt of the entire response body.
 - plimit: Application-wide maximum concurrent background node checks. Each check sends two parallel HTTP requests; client request volume does not increase probe concurrency.
 - healthCheck.intervalMs: Delay in milliseconds between completed background cycles. Default `5000`; must be positive.
-- healthCheck.maxAgeMs: Maximum age of a successful probe result in milliseconds; must be positive. Defaults to `healthCheck.intervalMs + timeout * (ceil(nodeCount / plimit) + 1)`. Expired results cannot be used by routing, cached affinity, or readiness checks.
+- healthCheck.maxAgeMs: Maximum age of a successful probe result in milliseconds; must be positive. Defaults to `healthCheck.intervalMs + timeout * (2 * ceil(nodeCount / plimit) + 1)`, allowing for the remainder of the current probe cycle and the next full cycle. Expired results cannot be used by routing, cached affinity, or readiness checks.
 - cache.enabled: Should we cache the chosen Node?
 - cache.ttl: When cache.enabled, how many seconds before cache expires.
 - debug: When set to debug, more messages are set e.g. in the response header.
