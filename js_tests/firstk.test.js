@@ -14,6 +14,17 @@ describe("firstKFulfilled", () => {
     expect(elapsed).toBeLessThan(140); // should resolve early
   });
 
+  it("returns values in fulfilment order", async () => {
+    expect(
+      await firstKFulfilled([delay("slow", 60), delay("fast", 10)], 2),
+    ).toEqual(["fast", "slow"]);
+    // Already-resolved snapshot entries must keep their order on every run.
+    for (let i = 0; i < 20; i++) {
+      const resolved = ["a", "b", "c"].map((value) => Promise.resolve(value));
+      expect(await firstKFulfilled(resolved, 2)).toEqual(["a", "b"]);
+    }
+  });
+
   it("returns all fulfilled if fewer than k succeed", async () => {
     const result = await firstKFulfilled(
       [delay("ok1", 50), delay("fail", 80, true), delay("ok2", 100)],

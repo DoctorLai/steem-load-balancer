@@ -50,11 +50,7 @@ logger(`Nodes: ${config.nodes}`);
 
 const counters = new Counters();
 const circuitBreaker = new CircuitBreaker(config.circuitBreaker ?? {});
-const agent = new https.Agent({
-  rejectUnauthorized: config.rejectUnauthorized ?? true,
-});
-
-const app = createApp(config, { counters, startTime, circuitBreaker, agent });
+const app = createApp(config, { counters, startTime, circuitBreaker });
 
 // Define the server variable to use for shutdown
 let server;
@@ -89,7 +85,9 @@ if (fs.existsSync(sslCertPath) && fs.existsSync(sslKeyPath)) {
 // Graceful shutdown on Ctrl+C
 process.on("SIGINT", () => {
   console.log("\nGracefully shutting down...");
+  app.locals.healthMonitor.stop();
   server.close(() => {
+    app.locals.agent.destroy();
     console.log("Server closed normally.");
     // We can exit with a zero code to indicate a clean shutdown
     process.exit(0);
@@ -99,7 +97,9 @@ process.on("SIGINT", () => {
 // Graceful shutdown on SIGTERM
 process.on("SIGTERM", () => {
   console.log("\nGracefully shutting down on SIGTERM...");
+  app.locals.healthMonitor.stop();
   server.close(() => {
+    app.locals.agent.destroy();
     console.log("Server closed with exit code 1.");
     // Let the process exit with a non-zero code, so it can be restarted.
     process.exit(1);

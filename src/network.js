@@ -6,26 +6,27 @@ import fetch from "node-fetch";
 
 async function fetchWithTimeout(url, options = {}, timeout = 5000) {
   const controller = new AbortController();
-  const signal = controller.signal;
-
-  const fetchPromise = fetch(url, { ...options, signal });
-
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, controller.signal])
+    : controller.signal;
   const timeoutId = setTimeout(() => controller.abort(), timeout);
 
   try {
     const start = performance.now();
-    const response = await fetchPromise;
+    const response = await fetch(url, { ...options, signal });
+    // Keep the deadline active until the entire body has been received.
+    const data = await response.text();
     const latency = performance.now() - start;
-    return { response, latency };
+    return { response, data, latency };
   } catch (err) {
-    if (err.name === "AbortError") {
+    if (controller.signal.aborted) {
       throw new Error(`Fetch request to ${url} timed out after ${timeout} ms`, {
         cause: err,
       });
     }
     throw err;
   } finally {
-    clearTimeout(timeoutId); // cleanup timer
+    clearTimeout(timeoutId);
   }
 }
 
@@ -40,7 +41,11 @@ async function forwardRequestGET(
   for (let i = 0; i < attempts; ++i) {
     try {
       logger(`GET: Forwarding to ${apiURL}`);
-      const { response: res, latency } = await fetchWithTimeout(
+      const {
+        response: res,
+        data,
+        latency,
+      } = await fetchWithTimeout(
         apiURL,
         {
           method: "GET",
@@ -56,7 +61,6 @@ async function forwardRequestGET(
         },
         timeout,
       );
-      const data = await res.text();
       logger(`Status: ${res.status} Latency: ${latency}ms`);
       return { statusCode: res.status, data };
     } catch (error) {
@@ -91,7 +95,11 @@ async function forwardRequestPOST(
       logger(
         `POST: Forwarding to ${apiURL}, body=${limitStringMaxLength(body, logging_max_body_len)}`,
       );
-      const { response: res, latency } = await fetchWithTimeout(
+      const {
+        response: res,
+        data,
+        latency,
+      } = await fetchWithTimeout(
         apiURL,
         {
           method: "POST",
@@ -109,7 +117,6 @@ async function forwardRequestPOST(
         timeout,
       );
       logger(`Status: ${res.status} Latency: ${latency}ms`);
-      const data = await res.text();
       return { statusCode: res.status, data };
     } catch (error) {
       if (i < attempts - 1) {

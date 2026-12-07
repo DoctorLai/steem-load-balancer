@@ -75,7 +75,7 @@ function renderPrometheusMetrics(
   metric(
     lines,
     "steem_lb_node_access_total",
-    "Requests routed to each node.",
+    "Forwarding attempts routed to each node.",
     "counter",
     perServerSamples(counters.access),
   );
@@ -83,7 +83,7 @@ function renderPrometheusMetrics(
   metric(
     lines,
     "steem_lb_node_error_total",
-    "Forwarding errors per node (after retries).",
+    "Failed forwarding attempts per node (errors, timeouts and 5xx).",
     "counter",
     perServerSamples(counters.error),
   );

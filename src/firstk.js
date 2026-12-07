@@ -1,40 +1,27 @@
-import { performance } from "perf_hooks";
-
+// Resolve with the first `k` fulfilled values in fulfilment order. Rejections
+// are ignored; if fewer than `k` promises fulfil, resolve with those that did.
 async function firstKFulfilled(promises, k) {
   return new Promise((resolve) => {
     const fulfilled = [];
     let settledCount = 0;
     const total = promises.length;
-    const startTimes = new Map();
 
     if (k <= 0) return resolve([]);
     if (total === 0) return resolve([]);
 
-    promises.forEach((p, index) => {
-      const start = performance.now();
-      startTimes.set(index, start);
-
+    promises.forEach((p) => {
       Promise.resolve(p)
         .then((value) => {
-          const latency = performance.now() - start;
-          fulfilled.push({ value, latency });
+          fulfilled.push(value);
           if (fulfilled.length === k) {
-            // Sort the first k by latency before resolving
-            const sorted = fulfilled
-              .sort((a, b) => a.latency - b.latency)
-              .map((x) => x.value);
-            resolve(sorted);
+            resolve(fulfilled.slice());
           }
         })
         .catch(() => {})
         .finally(() => {
           settledCount++;
           if (settledCount === total && fulfilled.length < k) {
-            // Fewer than k succeeded; still return sorted
-            const sorted = fulfilled
-              .sort((a, b) => a.latency - b.latency)
-              .map((x) => x.value);
-            resolve(sorted);
+            resolve(fulfilled.slice());
           }
         });
     });
