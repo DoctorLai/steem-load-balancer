@@ -1,4 +1,8 @@
-import { createGetServerData } from "../src/health-check.js";
+import {
+  createGetServerData,
+  createHealthMonitor,
+} from "../src/health-check.js";
+import { CircuitBreaker } from "../src/circuit-breaker.js";
 
 jest.mock("../src/network.js", () => ({
   fetchWithTimeout: jest.fn(),
@@ -25,7 +29,7 @@ function makeCounters() {
   return counters;
 }
 
-function makeGetServerData(counters) {
+function makeGetServerData(counters, overrides = {}) {
   return createGetServerData({
     agent: false,
     timeout: TIMEOUT,
@@ -33,25 +37,28 @@ function makeGetServerData(counters) {
     minBlockchainVersion: MIN_VERSION,
     maxJussiNumberDiff: MAX_JUSSI_DIFF,
     counters,
+    ...overrides,
   });
 }
 
-function makeOkVersionResponse(version = "0.23.1") {
+function makeVersionProbe(version = "0.23.1") {
   return {
-    ok: true,
-    json: jest.fn().mockResolvedValue({
+    response: { ok: true },
+    data: JSON.stringify({
       result: { blockchain_version: version },
     }),
+    latency: 10,
   };
 }
 
-function makeOkJussiResponse(jussiNum = 1000200) {
+function makeJussiProbe(jussiNum = 1000200) {
   return {
-    ok: true,
-    json: jest.fn().mockResolvedValue({
+    response: { ok: true },
+    data: JSON.stringify({
       status: "OK",
       jussi_num: jussiNum,
     }),
+    latency: 8,
   };
 }
 
@@ -67,8 +74,8 @@ describe("createGetServerData", () => {
 
   test("returns server info on a fully successful probe", async () => {
     fetchWithTimeout
-      .mockResolvedValueOnce({ response: makeOkVersionResponse(), latency: 10 })
-      .mockResolvedValueOnce({ response: makeOkJussiResponse(), latency: 8 });
+      .mockResolvedValueOnce(makeVersionProbe())
+      .mockResolvedValueOnce(makeJussiProbe());
 
     const result = await getServerData(SERVER);
 
@@ -80,13 +87,34 @@ describe("createGetServerData", () => {
     expect(counters.incrementJussiBehind).not.toHaveBeenCalled();
   });
 
+  test("sends per-node authentication headers on both health requests", async () => {
+    fetchWithTimeout
+      .mockResolvedValueOnce(makeVersionProbe())
+      .mockResolvedValueOnce(makeJussiProbe());
+    getServerData = makeGetServerData(counters, {
+      headers: { [SERVER]: { "X-Edge-Key": "test-key" } },
+    });
+
+    await getServerData(SERVER);
+
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(2);
+    for (const [server, options] of fetchWithTimeout.mock.calls) {
+      expect(server).toBe(SERVER);
+      expect(options.headers).toMatchObject({
+        "Content-Type": "application/json",
+        "User-Agent": "jest-agent",
+        "X-Edge-Key": "test-key",
+      });
+    }
+  });
+
   test("increments notChosen and throws when version response is not ok", async () => {
     fetchWithTimeout
       .mockResolvedValueOnce({
         response: { ok: false, status: 503 },
         latency: 5,
       })
-      .mockResolvedValueOnce({ response: makeOkJussiResponse(), latency: 5 });
+      .mockResolvedValueOnce(makeJussiProbe());
 
     await expect(getServerData(SERVER)).rejects.toThrow();
     expect(counters.incrementNotChosen).toHaveBeenCalledWith(SERVER);
@@ -94,7 +122,7 @@ describe("createGetServerData", () => {
 
   test("increments notChosen and throws when jussi response is not ok", async () => {
     fetchWithTimeout
-      .mockResolvedValueOnce({ response: makeOkVersionResponse(), latency: 5 })
+      .mockResolvedValueOnce(makeVersionProbe())
       .mockResolvedValueOnce({
         response: { ok: false, status: 503 },
         latency: 5,
@@ -105,10 +133,9 @@ describe("createGetServerData", () => {
   });
 
   test("increments notChosen and throws on empty version response", async () => {
-    const versionResponse = { ok: true, json: jest.fn().mockResolvedValue({}) };
     fetchWithTimeout
-      .mockResolvedValueOnce({ response: versionResponse, latency: 5 })
-      .mockResolvedValueOnce({ response: makeOkJussiResponse(), latency: 5 });
+      .mockResolvedValueOnce({ response: { ok: true }, data: "{}", latency: 5 })
+      .mockResolvedValueOnce(makeJussiProbe());
 
     await expect(getServerData(SERVER)).rejects.toThrow();
     expect(counters.incrementNotChosen).toHaveBeenCalledWith(SERVER);
@@ -116,36 +143,34 @@ describe("createGetServerData", () => {
 
   test("increments notChosen and throws when blockchain version is too low", async () => {
     fetchWithTimeout
-      .mockResolvedValueOnce({
-        response: makeOkVersionResponse("0.22.0"),
-        latency: 5,
-      })
-      .mockResolvedValueOnce({ response: makeOkJussiResponse(), latency: 5 });
+      .mockResolvedValueOnce(makeVersionProbe("0.22.0"))
+      .mockResolvedValueOnce(makeJussiProbe());
 
     await expect(getServerData(SERVER)).rejects.toThrow();
     expect(counters.incrementNotChosen).toHaveBeenCalledWith(SERVER);
   });
 
   test("increments notChosen and throws on empty jussi response", async () => {
-    const jussiResponse = { ok: true, json: jest.fn().mockResolvedValue(null) };
     fetchWithTimeout
-      .mockResolvedValueOnce({ response: makeOkVersionResponse(), latency: 5 })
-      .mockResolvedValueOnce({ response: jussiResponse, latency: 5 });
+      .mockResolvedValueOnce(makeVersionProbe())
+      .mockResolvedValueOnce({
+        response: { ok: true },
+        data: "null",
+        latency: 5,
+      });
 
     await expect(getServerData(SERVER)).rejects.toThrow();
     expect(counters.incrementNotChosen).toHaveBeenCalledWith(SERVER);
   });
 
   test("increments notChosen and throws when jussi status is not OK", async () => {
-    const jussiResponse = {
-      ok: true,
-      json: jest
-        .fn()
-        .mockResolvedValue({ status: "ERROR", jussi_num: 1000200 }),
-    };
     fetchWithTimeout
-      .mockResolvedValueOnce({ response: makeOkVersionResponse(), latency: 5 })
-      .mockResolvedValueOnce({ response: jussiResponse, latency: 5 });
+      .mockResolvedValueOnce(makeVersionProbe())
+      .mockResolvedValueOnce({
+        response: { ok: true },
+        data: JSON.stringify({ status: "ERROR", jussi_num: 1000200 }),
+        latency: 5,
+      });
 
     await expect(getServerData(SERVER)).rejects.toThrow();
     expect(counters.incrementNotChosen).toHaveBeenCalledWith(SERVER);
@@ -153,11 +178,8 @@ describe("createGetServerData", () => {
 
   test("increments jussiBehind and throws when jussi_number is 20000000", async () => {
     fetchWithTimeout
-      .mockResolvedValueOnce({ response: makeOkVersionResponse(), latency: 5 })
-      .mockResolvedValueOnce({
-        response: makeOkJussiResponse(20000000),
-        latency: 5,
-      });
+      .mockResolvedValueOnce(makeVersionProbe())
+      .mockResolvedValueOnce(makeJussiProbe(20000000));
 
     await expect(getServerData(SERVER)).rejects.toThrow();
     expect(counters.incrementJussiBehind).toHaveBeenCalledWith(SERVER);
@@ -169,11 +191,8 @@ describe("createGetServerData", () => {
     await counters.updateMaxJussi(1001000);
     // jussi_number is more than MAX_JUSSI_DIFF behind maxJussi
     fetchWithTimeout
-      .mockResolvedValueOnce({ response: makeOkVersionResponse(), latency: 5 })
-      .mockResolvedValueOnce({
-        response: makeOkJussiResponse(1000000 - MAX_JUSSI_DIFF - 1),
-        latency: 5,
-      });
+      .mockResolvedValueOnce(makeVersionProbe())
+      .mockResolvedValueOnce(makeJussiProbe(1000000 - MAX_JUSSI_DIFF - 1));
 
     await expect(getServerData(SERVER)).rejects.toThrow();
     expect(counters.incrementJussiBehind).toHaveBeenCalledWith(SERVER);
@@ -203,5 +222,228 @@ describe("createGetServerData", () => {
 
     await expect(getServerData(SERVER)).rejects.toThrow("Network failure");
     expect(counters.incrementTimedOut).not.toHaveBeenCalled();
+  });
+
+  test("labels GET probe failures as jussi failures", async () => {
+    fetchWithTimeout
+      .mockResolvedValueOnce(makeVersionProbe())
+      .mockRejectedValueOnce(new Error("GET failed"));
+
+    await expect(getServerData(SERVER)).rejects.toThrow(
+      "(jussi_number) request failed: GET failed",
+    );
+  });
+
+  test("rejects a jussi response without a numeric jussi_num", async () => {
+    fetchWithTimeout
+      .mockResolvedValueOnce(makeVersionProbe())
+      .mockResolvedValueOnce({
+        response: { ok: true },
+        data: JSON.stringify({ status: "OK" }),
+        latency: 5,
+      });
+
+    await expect(getServerData(SERVER)).rejects.toThrow("Invalid jussi_number");
+    // A missing value must not poison the shared maximum with NaN.
+    expect(counters.maxJussi).toBe(-1);
+    expect(counters.incrementNotChosen).toHaveBeenCalledWith(SERVER);
+  });
+
+  test("accepts a numeric string jussi_num", async () => {
+    fetchWithTimeout
+      .mockResolvedValueOnce(makeVersionProbe())
+      .mockResolvedValueOnce({
+        response: { ok: true },
+        data: JSON.stringify({ status: "OK", jussi_num: "1000200" }),
+        latency: 5,
+      });
+
+    await expect(getServerData(SERVER)).resolves.toMatchObject({
+      jussi_number: 1000200,
+    });
+  });
+
+  test("cancels and settles the sibling probe before rejecting", async () => {
+    let siblingAborted = false;
+    fetchWithTimeout.mockImplementation((server, { method, signal }) =>
+      method === "POST"
+        ? Promise.reject(new Error("POST failed"))
+        : new Promise((resolve, reject) => {
+            signal.addEventListener("abort", () => {
+              siblingAborted = true;
+              reject(new Error("cancelled"));
+            });
+          }),
+    );
+
+    await expect(getServerData(SERVER)).rejects.toThrow("POST failed");
+    expect(siblingAborted).toBe(true);
+    expect(counters.incrementTimedOut).not.toHaveBeenCalled();
+  });
+});
+
+describe("createHealthMonitor", () => {
+  const monitors = [];
+  const nodeData = (server) => ({
+    server,
+    version: { result: { blockchain_version: "0.23.0" } },
+    jussi_number: 100,
+  });
+
+  function makeMonitor(overrides = {}) {
+    const monitor = createHealthMonitor({
+      nodes: ["a", "b"],
+      getServerData: async (server) => nodeData(server),
+      createLimit: async () => (fn) => fn(),
+      circuitBreaker: new CircuitBreaker(),
+      logger: () => {},
+      ...overrides,
+    });
+    monitors.push(monitor);
+    return monitor;
+  }
+
+  afterEach(async () => {
+    await Promise.all(monitors.splice(0).map((monitor) => monitor.stop()));
+    jest.useRealTimers();
+  });
+
+  test("single-flights concurrent refreshes and reuses one limiter", async () => {
+    const gate = Promise.withResolvers();
+    const probesStarted = Promise.withResolvers();
+    const getServerData = jest.fn(async (server) => {
+      if (getServerData.mock.calls.length === 2) {
+        probesStarted.resolve();
+      }
+      await gate.promise;
+      return nodeData(server);
+    });
+    const createLimit = jest.fn(async () => (fn) => fn());
+    const monitor = makeMonitor({ getServerData, createLimit });
+    const first = monitor.refresh();
+    const second = monitor.refresh();
+
+    expect(second).toBe(first);
+    await probesStarted.promise;
+    expect(getServerData).toHaveBeenCalledTimes(2);
+    gate.resolve();
+    await first;
+    await monitor.refresh();
+
+    expect(createLimit).toHaveBeenCalledTimes(1);
+    expect(getServerData).toHaveBeenCalledTimes(4);
+    expect(monitor.getHealthyNodes().map((node) => node.server)).toEqual([
+      "a",
+      "b",
+    ]);
+  });
+
+  test("schedules the next cycle only after all probes settle", async () => {
+    jest.useFakeTimers();
+    const gate = Promise.withResolvers();
+    const probesStarted = Promise.withResolvers();
+    const getServerData = jest.fn(async (server) => {
+      if (getServerData.mock.calls.length === 2) {
+        probesStarted.resolve();
+      }
+      await gate.promise;
+      return nodeData(server);
+    });
+    const monitor = makeMonitor({ getServerData, intervalMs: 5000 });
+    const initial = monitor.start();
+
+    await probesStarted.promise;
+    await jest.advanceTimersByTimeAsync(20000);
+    expect(getServerData).toHaveBeenCalledTimes(2);
+    gate.resolve();
+    await initial;
+    await jest.advanceTimersByTimeAsync(4999);
+    expect(getServerData).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(getServerData).toHaveBeenCalledTimes(4);
+  });
+
+  test("records failed probes and recovers an entirely unavailable fleet", async () => {
+    let now = 0;
+    const circuitBreaker = new CircuitBreaker({
+      enabled: true,
+      failureThreshold: 1,
+      cooldownMs: 1000,
+      now: () => now,
+    });
+    const getServerData = jest.fn(async (server) => nodeData(server));
+    const monitor = makeMonitor({ circuitBreaker, getServerData });
+
+    await monitor.refresh();
+    getServerData.mockRejectedValue(new Error("offline"));
+    await monitor.refresh();
+    expect(monitor.getHealthyNodes()).toEqual([]);
+    expect(circuitBreaker.getState().a).toEqual({ failures: 1, open: true });
+
+    now = 1000;
+    getServerData.mockImplementation(async (server) => nodeData(server));
+    await monitor.refresh();
+    expect(monitor.getHealthyNodes()).toHaveLength(2);
+    expect(circuitBreaker.getState().a).toEqual({ failures: 0, open: false });
+  });
+
+  test("preserves fresh probe results for breaker-skipped nodes", async () => {
+    const circuitBreaker = new CircuitBreaker({
+      enabled: true,
+      failureThreshold: 1,
+      cooldownMs: 1000,
+      now: () => 0,
+    });
+    const getServerData = jest.fn(async (server) => nodeData(server));
+    const monitor = makeMonitor({ circuitBreaker, getServerData });
+
+    await monitor.refresh();
+    circuitBreaker.recordFailure("a");
+    getServerData.mockImplementation(async (server) => {
+      if (server === "b") {
+        throw new Error("offline");
+      }
+      return nodeData(server);
+    });
+    await monitor.refresh();
+
+    expect(getServerData.mock.calls.map(([server]) => server)).toEqual([
+      "a",
+      "b",
+      "b",
+    ]);
+    expect(monitor.getHealthyNodes().map((node) => node.server)).toEqual(["a"]);
+  });
+
+  test("does not route from expired snapshots", async () => {
+    let now = 0;
+    const monitor = makeMonitor({ now: () => now, maxAgeMs: 100 });
+    await monitor.refresh();
+    expect(monitor.getHealthyNodes()).toHaveLength(2);
+    now = 100;
+    expect(monitor.getHealthyNodes()).toEqual([]);
+  });
+
+  test("shutdown aborts active probes without recording upstream failures", async () => {
+    const started = Promise.withResolvers();
+    const circuitBreaker = new CircuitBreaker({ enabled: true });
+    const getServerData = jest.fn(
+      (server, { signal }) =>
+        new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () =>
+            reject(new Error("cancelled")),
+          );
+          if (getServerData.mock.calls.length === 2) {
+            started.resolve();
+          }
+        }),
+    );
+    const monitor = makeMonitor({ getServerData, circuitBreaker });
+    const refresh = monitor.refresh();
+    await started.promise;
+    await monitor.stop();
+    await refresh;
+    expect(monitor.getHealthyNodes()).toEqual([]);
+    expect(circuitBreaker.getState()).toEqual({});
   });
 });

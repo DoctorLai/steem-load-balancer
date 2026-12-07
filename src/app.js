@@ -9,6 +9,7 @@ import { StatusCodes } from "http-status-codes";
 
 import {
   shuffle,
+  sleep,
   log as defaultLog,
   secondsToTimeDict,
   isObjectEmptyOrNullOrUndefined,
@@ -20,7 +21,7 @@ import {
   getStrategyByName,
 } from "./choose-node.js";
 import { Counters } from "./counters.js";
-import { createGetServerData } from "./health-check.js";
+import { createGetServerData, createHealthMonitor } from "./health-check.js";
 import { CircuitBreaker } from "./circuit-breaker.js";
 import { weightedShuffle, computeCacheKey } from "./routing.js";
 import { renderPrometheusMetrics } from "./metrics.js";
@@ -40,7 +41,11 @@ function createApp(config, deps = {}) {
     counters = new Counters(),
     startTime = new Date(),
     circuitBreaker = new CircuitBreaker(config.circuitBreaker ?? {}),
+    // Match Node's global agent: reuse connections and expire idle sockets.
     agent = new https.Agent({
+      keepAlive: true,
+      scheduling: "lifo",
+      timeout: 5000,
       rejectUnauthorized: config.rejectUnauthorized ?? true,
     }),
     getServerData,
@@ -94,6 +99,7 @@ function createApp(config, deps = {}) {
       userAgent: user_agent,
       minBlockchainVersion: min_blockchain_version,
       maxJussiNumberDiff: max_jussi_number_diff,
+      headers: config.headers ?? {},
       counters,
       logger,
     });
@@ -104,6 +110,29 @@ function createApp(config, deps = {}) {
       const pLimit = (await import("p-limit")).default;
       return pLimit(config.plimit ?? 5);
     });
+
+  const healthCheckIntervalMs = config.healthCheck?.intervalMs ?? 5000;
+  const healthMonitor = createHealthMonitor({
+    nodes,
+    getServerData: resolvedGetServerData,
+    createLimit: resolvedCreateLimit,
+    circuitBreaker,
+    orderNodes: (available) =>
+      weightedRouting
+        ? weightedShuffle(available, weights)
+        : shuffle(available),
+    intervalMs: healthCheckIntervalMs,
+    maxAgeMs:
+      config.healthCheck?.maxAgeMs ??
+      healthCheckIntervalMs +
+        timeout * (2 * Math.ceil(nodes.length / (config.plimit ?? 5)) + 1),
+    isNodeEligible: (node) =>
+      counters.maxJussi - node.jussi_number <= max_jussi_number_diff,
+    logger,
+  });
+  // Requests that arrive before the first cycle finishes wait for it once.
+  const initialHealthCheck = healthMonitor.start();
+  const getHealthyNodes = () => healthMonitor.getHealthyNodes();
 
   const app = express();
 
@@ -120,14 +149,20 @@ function createApp(config, deps = {}) {
   app.get("/health", (req, res) => {
     const now = new Date();
     const uptimeSeconds = Math.floor((now - startTime) / 1000);
+    const healthyNodes = getHealthyNodes().map((node) => node.server);
     res.setHeader("Cache-Control", "no-store");
-    res.json({
-      status: "OK",
+    res.status(healthyNodes.length > 0 ? 200 : 503).json({
+      status: healthyNodes.length > 0 ? "OK" : "UNAVAILABLE",
       version: proxy_version,
       uptime: secondsToTimeDict(uptimeSeconds),
       uptime_seconds: uptimeSeconds,
       total_requests: counters.total,
       nodes,
+      healthy_nodes: healthyNodes,
+      last_health_check:
+        healthMonitor.lastCompletedAt === null
+          ? null
+          : new Date(healthMonitor.lastCompletedAt).toISOString(),
       circuit_breaker: circuitBreaker.getState(),
       timestamp: now.toISOString(),
     });
@@ -189,15 +224,30 @@ function createApp(config, deps = {}) {
       return res.status(405).json({ error: "Method Not Allowed" });
     }
 
-    // Eject nodes whose circuit breaker is open, then order the survivors
-    // (weighted or uniform) before probing them.
-    const available = circuitBreaker.filterAvailable(nodes);
-    const orderedNodes = weightedRouting
-      ? weightedShuffle(available, weights)
-      : shuffle(available);
+    await initialHealthCheck;
 
     let chosenNode = null;
     let candidates = null;
+    const attemptedNodes = new Set();
+    // Prefer healthy nodes not yet tried for this request; tried nodes are
+    // reused only when allowed and no untried node remains.
+    const selectNode = async ({ allowAttempted = false } = {}) => {
+      const healthy = getHealthyNodes();
+      const untried = healthy.filter(
+        (node) => !attemptedNodes.has(node.server),
+      );
+      const pool = untried.length > 0 || !allowAttempted ? untried : healthy;
+      try {
+        return await chooseNodeFn(
+          pool.map((node) => Promise.resolve(node)),
+          firstK,
+          strategy,
+        );
+      } catch (error) {
+        logger(`Error choosing node: ${error.message}`);
+        return null;
+      }
+    };
 
     const cacheKey = computeCacheKey({
       sticky,
@@ -209,43 +259,58 @@ function createApp(config, deps = {}) {
     if (cacheEnabled && cacheLastNode.has(cacheKey)) {
       const cachedNode = cacheLastNode.get(cacheKey);
       if (Date.now() - cachedNode.timestamp < cacheMaxAge * 1000) {
-        if (circuitBreaker.isOpen(cachedNode.server)) {
-          logger(`Cached node is circuit-open, skipping: ${cachedNode.server}`);
+        const healthyNode = getHealthyNodes().find(
+          (node) => node.server === cachedNode.server,
+        );
+        if (!healthyNode) {
+          logger(`Cached node is unhealthy, skipping: ${cachedNode.server}`);
           cacheLastNode.delete(cacheKey);
         } else {
           logger(`Using cached node: ${cachedNode.server}`);
-          chosenNode = cachedNode;
+          chosenNode = { ...healthyNode, timestamp: cachedNode.timestamp };
         }
       }
     }
 
     if (chosenNode == null) {
-      const plimit = await resolvedCreateLimit();
-      const promises = orderedNodes.map((node) =>
-        plimit(() => resolvedGetServerData(node)),
-      );
-
-      const result = await chooseNodeFn(promises, firstK, strategy).catch(
-        (error) => {
-          logger(`Error: ${error.message}`);
-          return null;
-        },
-      );
+      const result = await selectNode();
 
       if (!result || !result.selected) {
         res.status(503).json({ error: "Failed to choose node" });
         return;
       }
 
-      chosenNode = result.selected;
+      chosenNode = { ...result.selected, timestamp: Date.now() };
       candidates = result.candidates;
+    }
+
+    logger(`Current Max Jussi: ${counters.maxJussi}`);
+    let data;
+    let result;
+    let forwardingError;
+    const attempts = Math.max(1, retry_count);
+
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (attempt > 0) {
+        // Network errors and timeouts may retry a tried node; 5xx may not.
+        const next = await selectNode({
+          allowAttempted: forwardingError !== undefined,
+        });
+        if (!next?.selected) {
+          break;
+        }
+        chosenNode = { ...next.selected, timestamp: Date.now() };
+        candidates = next.candidates;
+        logger(`Retrying on ${chosenNode.server}, attempt ${attempt + 1}`);
+        await sleep(100);
+      }
 
       if (
-        isObjectEmptyOrNullOrUndefined(chosenNode) ||
         isObjectEmptyOrNullOrUndefined(chosenNode.server) ||
         isObjectEmptyOrNullOrUndefined(chosenNode.version) ||
         isObjectEmptyOrNullOrUndefined(chosenNode.jussi_number)
       ) {
+        logger(`Invalid chosen node: ${chosenNode.server}`);
         res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
           error: "No valid node found [server, version, jussi_number]",
         });
@@ -254,20 +319,68 @@ function createApp(config, deps = {}) {
       logger(
         `Chosen Node: ${chosenNode.server} with jussi_number ${chosenNode.jussi_number}`,
       );
-      chosenNode.timestamp = Date.now();
-      if (cacheEnabled) {
-        await mutexCacheLastNode.runExclusive(() => {
-          cacheLastNode.set(cacheKey, chosenNode);
-        });
+      if (attempt === 0) {
+        await counters.incrementTotal();
+      }
+      await counters.incrementAccess(chosenNode.server);
+      attemptedNodes.add(chosenNode.server);
+      result = undefined;
+      forwardingError = undefined;
+      try {
+        const options = {
+          agent,
+          timeout,
+          retry_count: 1,
+          user_agent,
+          logging_max_body_len,
+          headers: config.headers?.[chosenNode.server] || {},
+          logger,
+        };
+        result =
+          method === "GET"
+            ? await forwardGET(chosenNode.server, options)
+            : await forwardPOST(
+                chosenNode.server,
+                JSON.stringify(req.body),
+                options,
+              );
+        if (!result) {
+          throw new Error("Upstream returned an empty forwarding result");
+        }
+      } catch (error) {
+        forwardingError = error;
+        logger(
+          `Error forwarding request to ${chosenNode.server}: ${error.message}`,
+        );
+      }
+
+      if (
+        forwardingError ||
+        isObjectEmptyOrNullOrUndefined(result?.statusCode) ||
+        result.statusCode >= 500
+      ) {
+        if (!forwardingError) {
+          logger(
+            `Error forwarding request to ${chosenNode.server}: upstream status ${result?.statusCode}`,
+          );
+        }
+        await counters.incrementError(chosenNode.server);
+        circuitBreaker.recordFailure(chosenNode.server);
+        cacheLastNode.delete(cacheKey);
+      } else {
+        circuitBreaker.recordSuccess(chosenNode.server);
+        if (cacheEnabled) {
+          await mutexCacheLastNode.runExclusive(() => {
+            cacheLastNode.set(cacheKey, chosenNode);
+          });
+        }
+        break;
       }
     }
 
-    logger(`Current Max Jussi: ${counters.maxJussi}`);
     res.setHeader("IP", ip);
     res.setHeader("Server", chosenNode.server);
-    if (typeof chosenNode.version !== "undefined") {
-      res.setHeader("Version", JSON.stringify(chosenNode.version));
-    }
+    res.setHeader("Version", JSON.stringify(chosenNode.version));
     res.setHeader("LoadBalancerVersion", proxy_version);
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -275,37 +388,16 @@ function createApp(config, deps = {}) {
       res.setHeader("Cache-Control", "max-age=" + config.max_age);
     }
 
-    let data;
-    let result;
-
-    await counters.incrementTotal();
-    await counters.incrementAccess(chosenNode.server);
-    const currentDate = new Date();
-    const differenceInSeconds = Math.floor((currentDate - startTime) / 1000);
-    const diff = secondsToTimeDict(differenceInSeconds);
-
-    try {
-      if (method === "GET") {
-        result = await forwardGET(chosenNode.server, {
-          agent,
-          timeout,
-          retry_count,
-          user_agent,
-          headers: config.headers?.[chosenNode.server] || {},
-          logger,
-        });
-      } else if (method === "POST") {
-        const body = JSON.stringify(req.body);
-        result = await forwardPOST(chosenNode.server, body, {
-          agent,
-          timeout,
-          retry_count,
-          user_agent,
-          logging_max_body_len,
-          headers: config.headers?.[chosenNode.server] || {},
-          logger,
-        });
+    if (forwardingError || !result) {
+      data = {
+        status_code: 500,
+        error: forwardingError,
+        __load_balancer_version__: proxy_version,
+      };
+      if (config.debug === true) {
+        res.setHeader("Error", JSON.stringify(forwardingError));
       }
+    } else {
       try {
         data = JSON.parse(result.data);
       } catch {
@@ -315,30 +407,20 @@ function createApp(config, deps = {}) {
         };
       }
       if (method === "GET") {
+        // GET responses are augmented below, which requires an object.
+        if (data === null || typeof data !== "object") {
+          data = {
+            raw: result.data,
+            warning: "Upstream did not return a JSON object",
+          };
+        }
         data["status_code"] = result.statusCode;
       }
-      if (
-        isObjectEmptyOrNullOrUndefined(result.statusCode) ||
-        result.statusCode >= 500
-      ) {
-        circuitBreaker.recordFailure(chosenNode.server);
-      } else {
-        circuitBreaker.recordSuccess(chosenNode.server);
-      }
-    } catch (ex) {
-      data = {
-        status_code: 500,
-        error: ex,
-        __load_balancer_version__: proxy_version,
-      };
-      if (config.debug === true) {
-        res.setHeader("Error", JSON.stringify(ex));
-      }
-      logger(`Error forwarding request to ${chosenNode.server}: ${ex.message}`);
-      await counters.incrementError(chosenNode.server);
-      // Failed forward (after retries): trip the node's circuit breaker.
-      circuitBreaker.recordFailure(chosenNode.server);
     }
+
+    const currentDate = new Date();
+    const differenceInSeconds = Math.floor((currentDate - startTime) / 1000);
+    const diff = secondsToTimeDict(differenceInSeconds);
 
     if (method === "GET") {
       data["__server__"] = chosenNode.server;
@@ -414,6 +496,8 @@ function createApp(config, deps = {}) {
   app.locals.startTime = startTime;
   app.locals.circuitBreaker = circuitBreaker;
   app.locals.config = config;
+  app.locals.healthMonitor = healthMonitor;
+  app.locals.agent = agent;
 
   return app;
 }

@@ -44,14 +44,19 @@ Please note that this can be easily configured to work with other Blockchains su
 - Load Balancing: Distributes requests across multiple Steem API servers. The `jussi_num` and `status` are checked before a node is chosen (See below).
 - Pluggable Routing Strategies: Choose how the upstream node is selected - `max_jussi_number`, `latest_version`, `lowest_latency`, `weighted`, `random` or `first` (see [Configuration](#configuration)).
 - Weighted & Sticky Routing: Bias traffic towards higher-capacity nodes with per-node `weights`, or pin all clients to a single upstream node with `sticky` routing.
-- Circuit Breaker: Automatically ejects a node after repeated forwarding failures and re-admits it after a cooldown, with automatic fail-open so routing never stalls.
+- Background Health Checks: Probe upstreams on startup and periodically with one shared concurrency limit. Client requests never trigger probes.
+- Circuit Breaker: Ejects a node after repeated health-check or forwarding failures and re-admits it after a cooldown. It fails open when every healthy node would be ejected, so breakers alone never stall routing.
 - Health, Version & Metrics Endpoints: Lightweight `/health` and `/version` endpoints plus a Prometheus `/metrics` scrape endpoint (see [API Endpoints](#api-endpoints)).
 - Rate Limiting: Protects against abuse by limiting the number of requests. For example, maximum 600 requests per 10 second window. This can be set in the [config.yaml](./config.yaml).
 - Configurable Logging: Provides detailed operational logs when enabled and can be disabled for privacy-sensitive deployments.
 - SSL Support: Configurable SSL certificates for secure HTTPS communication. Reject or Ignore the SSL certificates when forwarding the requests via the field `rejectUnauthorized` in [config.yaml](./config.yaml)
 
 ## How It Works?
-The node first checks whether a previously selected node is still valid (i.e., the cached entry hasn't expired). If it is valid, the request is directly forwarded to that node. Otherwise, the system sends a `get_version` request to the candidate nodes listed in `config.nodes`. Among the first `config.firstK` nodes (default: 1), the node with the highest `jussi_num` value is selected, cached, and used for subsequent requests.
+One background monitor checks the configured nodes on startup. Each check sends a `get_version` POST and a Jussi status GET, including the node's configured custom headers. The monitor waits for the cycle to finish, publishes its healthy results in response-completion order, then waits `healthCheck.intervalMs` (default: 5000) before starting again. Cycles never overlap, and `plimit` bounds concurrent node checks across the application. Each node check can have two HTTP requests in flight.
+
+Requests select from this in-memory snapshot; cache misses never start probes. Requests that arrive before the first cycle finishes wait for it once, then routing never waits on probes. The configured strategy selects among the first `firstK` responders of the latest cycle, in response order. A cached choice is reused only while its TTL and current health remain valid. A failed forward counts toward that node's circuit breaker; it does not remove the node from the snapshot, so one slow or failing request cannot take every node out of rotation. When no fresh healthy node remains, `/` and `/health` return HTTP 503.
+
+The shared HTTPS agent matches Node's global agent defaults: keep-alive connection reuse, LIFO socket scheduling, a 5-second idle-socket timeout and no socket cap. Certificate validation is enabled in the shipped configuration.
 
 ### Better Algorithms?
 The Steem blockchain ensures idempotency at the transaction level when the signed content is identical. See [Testing Parallel Transfer on STEEM](https://steemit.com/steem/@justyy/testing-parallel-transfer-on-steem) which means that: 
@@ -106,9 +111,11 @@ retry_count: 3
 user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36"
 sslCertPath: "${SSL_CERT_PATH}"
 sslKeyPath: "${SSL_KEY_PATH}"
-rejectUnauthorized: false
+rejectUnauthorized: true
 timeout: 3000
 plimit: 5
+healthCheck:
+  intervalMs: 5000
 port: 9091
 cache:
   enabled: ${CACHE_ENABLED}
@@ -144,14 +151,16 @@ circuitBreaker:
 - max_payload_size: Max payload size.
 - max_jussi_number_diff: The maximum difference of block difference is allowed.
 - logging_max_body_len: Maximum number of request-body characters included in logs.
-- retry_count: Retry count for GET and POST forward requests. There is a 100ms between retries.
-- rejectUnauthorized: Should we ignore SSL errors? Default true.
-- timeout: Max timeout (milliseconds) for fetch to time out.
-- plimit: Max concurrent requests to poke the servers. Reduce this if the server is laggy.
+- retry_count: Maximum total forwarding attempts per request (at least one, even when set to `0`). Network errors, timeouts and HTTP 5xx responses retry on a healthy node not yet tried for the request, with 100ms between attempts. When every healthy node has been tried, network errors and timeouts may retry a tried node; HTTP 5xx responses are returned. HTTP 4xx and JSON-RPC errors in HTTP 200 responses are returned without retrying. POSTs can be replayed after ambiguous failures; use `1` to disable retries.
+- rejectUnauthorized: Validate upstream TLS certificates. Default and shipped value: `true`. Setting this to `false` disables certificate verification and should only be used for explicitly trusted test/self-signed endpoints.
+- timeout: Per-attempt fetch deadline in milliseconds, including receipt of the entire response body.
+- plimit: Application-wide maximum concurrent background node checks. Each check sends two parallel HTTP requests; client request volume does not increase probe concurrency.
+- healthCheck.intervalMs: Delay in milliseconds between completed background cycles. Default `5000`; must be positive.
+- healthCheck.maxAgeMs: Maximum age of a successful probe result in milliseconds; must be positive. Defaults to `healthCheck.intervalMs + timeout * (2 * ceil(nodeCount / plimit) + 1)`, allowing for the remainder of the current probe cycle and the next full cycle. Expired results cannot be used by routing, cached affinity, or readiness checks.
 - cache.enabled: Should we cache the chosen Node?
 - cache.ttl: When cache.enabled, how many seconds before cache expires.
 - debug: When set to debug, more messages are set e.g. in the response header.
-- firstK: Choosing the node which has the max Jussi Number from the first `firstK` nodes that respond OK. The shipped config uses `2`; it falls back to `1` when unset.
+- firstK: Number of fastest successful responders from the latest health-check cycle considered by the selection strategy. The shipped config uses `2`; it falls back to `1` when unset. Each cycle still checks every available node once.
 - strategy: The strategy to pick the chosen node. This can be one of:
   - `first`: the first node that responds OK.
   - `random`: a random node among those that respond OK.
@@ -162,17 +171,17 @@ circuitBreaker:
 - weights: Optional map of node URL to numeric weight, used by the `weighted` strategy and weighted routing. Higher weight receives more traffic; set a weight to `0` to drain a node.
 - weighted_routing: When `true`, the order nodes are probed is biased by their `weights` even if `strategy` is not `weighted`. This mainly matters when `plimit` is smaller than the number of nodes (otherwise all nodes are probed concurrently and the `weighted` selection strategy does the real biasing). Default `false`; the `weighted` strategy enables it automatically.
 - sticky: When `true`, all clients share the same chosen upstream node for the cache TTL (minimises node churn). When `false` (default) each client IP sticks to its own node.
-- circuitBreaker.enabled: Enable the per-node circuit breaker. The code default is `false`; the shipped [config.yaml](./config.yaml) enables it. It "fails open" (re-admits every node if they would all be ejected) so it never stalls routing.
-- circuitBreaker.failureThreshold: Consecutive forwarding failures before a node is ejected. Default `5`.
+- circuitBreaker.enabled: Enable the per-node circuit breaker. The code default is `false`; the shipped [config.yaml](./config.yaml) enables it. Open nodes are skipped by routing and background checks until their cooldown ends. If every healthy node is open, the breaker fails open and all of them stay routable; nodes that failed their latest health check are never routed.
+- circuitBreaker.failureThreshold: Consecutive failed health checks or forwarding attempts before a node is ejected. Default `5`.
 - circuitBreaker.cooldownMs: How long (ms) an ejected node stays out before a trial request is allowed. Default `30000`.
-- headers: The headers can be specified to pass to the downstream nodes. When proxying requests, the Load Balancer injects a shared-secret header so downstream nodes can identify trusted traffic and apply elevated (or exempt) rate-limit policies.
+- headers: Per-node headers included in forwarded requests and both health-check requests. Shared-secret headers let downstream nodes identify trusted traffic and apply elevated (or exempt) rate-limit policies.
 
 ## API Endpoints
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | `GET` / `POST` | `/` | Proxies the request to the chosen Steem RPC node. `GET` responses are augmented with diagnostic fields (`__server__`, `__stats__`, `__config__`, etc.). |
-| `GET` | `/health` | Lightweight health probe. Returns `{ status, version, uptime, uptime_seconds, total_requests, nodes, circuit_breaker, timestamp }`. Not rate limited, so it is safe for orchestrators (Docker/Kubernetes) and uptime monitors. |
-| `GET` | `/version` | Returns the Load Balancer version: `{ version }`. |
+| `GET` | `/health` | Readiness from the current snapshot: HTTP 200 with `status: "OK"` when at least one fresh healthy node is routable, otherwise HTTP 503 with `status: "UNAVAILABLE"` (including startup). Returns `{ status, version, uptime, uptime_seconds, total_requests, nodes, healthy_nodes, last_health_check, circuit_breaker, timestamp }`. Not rate limited and never starts probes. |
+| `GET` | `/version` | Returns the Load Balancer version: `{ version }`. Can be used as a lightweight process-liveness check independent of upstream availability. |
 | `GET` | `/metrics` | Prometheus text-format metrics (request totals, per-node access/error counters, RPS windows, circuit-breaker state). Point a Prometheus scrape job at this path. |
 
 Example:
@@ -189,6 +198,8 @@ curl -s http://127.0.0.1:9091/health | jq
   "uptime_seconds": 3723,
   "total_requests": 1024,
   "nodes": ["https://api2.justyy.com", "https://api.justyy.com", "https://api.steemit.com"],
+  "healthy_nodes": ["https://api2.justyy.com", "https://api.justyy.com", "https://api.steemit.com"],
+  "last_health_check": "2026-01-14T11:06:28.781Z",
   "circuit_breaker": {},
   "timestamp": "2026-01-14T11:06:30.781Z"
 }

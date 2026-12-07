@@ -9,6 +9,10 @@ project follows [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Compatibility CI for the Node.js version used by the production image.
+- Background upstream health checks (`healthCheck.intervalMs`,
+  `healthCheck.maxAgeMs`) on a fixed schedule with one shared `plimit`
+  concurrency limit; client requests no longer trigger probes.
+- `healthy_nodes` and `last_health_check` fields on `/health`.
 
 ### Changed
 
@@ -17,12 +21,27 @@ project follows [Semantic Versioning](https://semver.org/).
   and request-body logs.
 - Limit coverage workflow artifacts to the JSON data required for pull request
   comments.
+- `/health` returns HTTP 503 with `status: "UNAVAILABLE"` while no upstream is
+  routable, including startup. Use `/version` for process liveness.
+- Forwarding retries prefer healthy nodes not yet tried for the request.
+  Network errors and timeouts reuse a tried node only when no other remains.
+- Each failed forwarding attempt, including HTTP 5xx, counts toward the
+  circuit breaker and the per-node access and error counters.
+- `timeout` covers the full response body, not only the response headers.
+- Upstream HTTPS connections are reused with Node's global-agent defaults.
+- The shipped `config.yaml` validates upstream TLS certificates
+  (`rejectUnauthorized: true`).
 
 ### Fixed
 
 - Include the configured health-check probe in production Docker images.
 - Preserve upstream GET status codes in response metadata and count upstream
   5xx responses as circuit-breaker failures.
+- Health checks send the configured per-node `headers` such as `X-Edge-Key`.
+- Concurrent cache misses no longer probe every upstream per request, which
+  amplified slow upstreams into clustered timeouts and "Failed to choose node".
+- Reject nodes whose `jussi_num` is not an integer instead of corrupting the
+  latest-block tracking used to drop lagging nodes.
 
 ## 1.1.0 - 2026-07-21
 

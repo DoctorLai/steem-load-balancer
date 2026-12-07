@@ -31,10 +31,12 @@ retry_count: 3
 user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36"
 sslCertPath: "${SSL_CERT_PATH}"
 sslKeyPath: "${SSL_KEY_PATH}"
-rejectUnauthorized: false
+rejectUnauthorized: true
 timeout: 3000
 port: 9091
 plimit: 5
+healthCheck:
+  intervalMs: 5000
 cache:
   enabled: ${CACHE_ENABLED}
   ttl: ${CACHE_TTL}
@@ -54,9 +56,9 @@ sticky: false
 # when `strategy` is not `weighted`. Most effective when `plimit` is lower than
 # the number of nodes. Default false (the `weighted` strategy enables it too).
 weighted_routing: false
-# Circuit breaker: temporarily eject a node after repeated forwarding failures.
-# Enabled by default: it "fails open" (if every node is ejected it re-admits them
-# all), so it can only improve resilience and never stalls routing.
+# Circuit breaker: temporarily eject a node after repeated health-check or
+# forwarding failures. It "fails open" (if every healthy node is ejected it
+# re-admits them all), so it can only improve resilience and never stalls routing.
 circuitBreaker:
   enabled: true
   failureThreshold: 5   # consecutive failures before the node is ejected
