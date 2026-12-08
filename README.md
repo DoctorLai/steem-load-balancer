@@ -58,6 +58,11 @@ Requests select from this in-memory snapshot; cache misses never start probes. R
 
 The shared HTTPS agent matches Node's global agent defaults: keep-alive connection reuse, LIFO socket scheduling, a 5-second idle-socket timeout and no socket cap. Certificate validation is enabled in the shipped configuration.
 
+## Architecture
+<img width="799" height="675" alt="image" src="https://github.com/user-attachments/assets/3d358f3b-1a9a-456a-af85-e19d68ec9259" />
+<img width="748" height="595" alt="image" src="https://github.com/user-attachments/assets/827ffc7a-1513-4bee-8fc6-0530154a5db9" />
+
+
 ### Better Algorithms?
 The Steem blockchain ensures idempotency at the transaction level when the signed content is identical. See [Testing Parallel Transfer on STEEM](https://steemit.com/steem/@justyy/testing-parallel-transfer-on-steem) which means that: 
 
