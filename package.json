@@ -8,6 +8,7 @@
     "dev": "node --watch src/index.js",
     "build": "for file in src/*.js tools/*.js *.config.js *.config.mjs; do node --check \"$file\" || exit 1; done",
     "build:docker": "docker build -t steem-load-balancer .",
+    "build:site": "node tools/build-site.js",
     "test": "jest --config jest.config.mjs",
     "test:watch": "jest --config jest.config.mjs --watch",
     "test:integration": "cd tests && ./run-tests.sh ./integration-tests.sh",

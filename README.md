@@ -5,23 +5,28 @@
 [![Code style: Prettier](https://img.shields.io/badge/code_style-prettier-ff69b4.svg?logo=prettier&logoColor=white)](https://prettier.io)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Privacy: no telemetry](https://img.shields.io/badge/privacy-no_telemetry-2ea44f.svg)](PRIVACY.md)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/DoctorLai/steem-load-balancer)
+
+[![Docker pulls](https://img.shields.io/docker/pulls/justyy/steem-load-balancer)](https://hub.docker.com/r/justyy/steem-load-balancer)
+[![Docker image size](https://img.shields.io/docker/image-size/justyy/steem-load-balancer/latest)](https://hub.docker.com/r/justyy/steem-load-balancer)
+[![Docker stars](https://img.shields.io/docker/stars/justyy/steem-load-balancer)](https://hub.docker.com/r/justyy/steem-load-balancer)
+
+<details>
+<summary>Repository activity and languages</summary>
 
 [![JavaScript](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FDoctorLai%2Fsteem-load-balancer%2Fbadges%2F.github%2Fbadges%2Fjavascript.json)](https://github.com/DoctorLai/steem-load-balancer)
 [![Top language](https://img.shields.io/github/languages/top/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer)
 [![Repo size](https://img.shields.io/github/repo-size/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer)
 [![Last commit](https://img.shields.io/github/last-commit/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer/commits/main)
 [![Commit activity](https://img.shields.io/github/commit-activity/m/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer/commits/main)
-[![Stars](https://img.shields.io/github/stars/DoctorLai/steem-load-balancer?logo=github)](https://github.com/DoctorLai/steem-load-balancer/stargazers)
-[![Watchers](https://img.shields.io/github/watchers/DoctorLai/steem-load-balancer?logo=github)](https://github.com/DoctorLai/steem-load-balancer/watchers)
+[![Stars](https://img.shields.io/github/stars/DoctorLai/steem-load-balancer?logo=github)](https://github.com/DoctorLai/steem-load-balancer)
+[![Watchers](https://img.shields.io/github/watchers/DoctorLai/steem-load-balancer?logo=github)](https://github.com/DoctorLai/steem-load-balancer)
 [![Forks](https://img.shields.io/github/forks/DoctorLai/steem-load-balancer?logo=github)](https://github.com/DoctorLai/steem-load-balancer/forks)
 [![Open issues](https://img.shields.io/github/issues/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer/issues)
 [![Open PRs](https://img.shields.io/github/issues-pr/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer/pulls)
 
-[![Docker pulls](https://img.shields.io/docker/pulls/justyy/steem-load-balancer)](https://hub.docker.com/r/justyy/steem-load-balancer)
-[![Docker image size](https://img.shields.io/docker/image-size/justyy/steem-load-balancer/latest)](https://hub.docker.com/r/justyy/steem-load-balancer)
-[![Docker stars](https://img.shields.io/docker/stars/justyy/steem-load-balancer)](https://hub.docker.com/r/justyy/steem-load-balancer)
+</details>
 
+Follow the [tutorial](https://doctorlai.github.io/steem-load-balancer/) to set it up step by step.
 Here is the [AI-generated documentation](https://deepwiki.com/DoctorLai/steem-load-balancer/) by Deep-Wiki.
 
 ## Overview
@@ -38,7 +43,7 @@ Another similar service, [https://api2.steemyy.com](https://api2.steemyy.com) is
 ## Motivation
 The primary motivation behind this project is to provide a scalable and reliable Load Balancer Node that can be integrated into applications to improve their availability and performance. Unlike CloudFlare-based solutions, this setup does not have a daily request quota, making it suitable for high-demand applications.
 
-Please note that this can be easily configured to work with other Blockchains such as Hive and Blurt.
+Other blockchains such as Hive and Blurt need changes to the health check, because their public nodes do not report the required `jussi_num` (see [A Healthy Node](#a-healthy-node)).
 
 ## Features
 - Load Balancing: Distributes requests across multiple Steem API servers. The `jussi_num` and `status` are checked before a node is chosen (See below).
@@ -68,7 +73,7 @@ The Steem blockchain ensures idempotency at the transaction level when the signe
 
 > We can simplify the load-balancing logics. Just fan out the requests to multiple nodes and return the quickest response.
 
-However, this is against the idea of load balancing. Faning out requests will be putting loads on RPC nodes.
+However, this is against the idea of load balancing. Fanning out requests will be putting loads on RPC nodes.
 
 ### A Healthy Node
 A Steem RPC node should return the following to indicate the healthy state. The `jussi_num` needs to catch up with the latest block height. If the `jussi_num` is far behind, e.g. the `max_jussi_number_diff` in [config.yaml](./config.yaml), then the node will not be considered. Currently, it is set to 500 (roughly 25 minutes of blocks).
@@ -154,7 +159,7 @@ circuitBreaker:
 - user_agent: User Agent String in the Header to forward.
 - min_blockchain_version: Min blockchain version number e.g. 0.23.0 to decide the validity of a node.
 - max_payload_size: Max payload size.
-- max_jussi_number_diff: The maximum difference of block difference is allowed.
+- max_jussi_number_diff: The maximum number of blocks that a node may be behind the newest one.
 - logging_max_body_len: Maximum number of request-body characters included in logs.
 - retry_count: Maximum total forwarding attempts per request (at least one, even when set to `0`). Network errors, timeouts and HTTP 5xx responses retry on a healthy node not yet tried for the request, with 100ms between attempts. When every healthy node has been tried, network errors and timeouts may retry a tried node; HTTP 5xx responses are returned. HTTP 4xx and JSON-RPC errors in HTTP 200 responses are returned without retrying. POSTs can be replayed after ambiguous failures; use `1` to disable retries.
 - rejectUnauthorized: Validate upstream TLS certificates. Default and shipped value: `true`. Setting this to `false` disables certificate verification and should only be used for explicitly trusted test/self-signed endpoints.
@@ -164,7 +169,7 @@ circuitBreaker:
 - healthCheck.maxAgeMs: Maximum age of a successful probe result in milliseconds; must be positive. Defaults to `healthCheck.intervalMs + timeout * (2 * ceil(nodeCount / plimit) + 1)`, allowing for the remainder of the current probe cycle and the next full cycle. Expired results cannot be used by routing, cached affinity, or readiness checks.
 - cache.enabled: Should we cache the chosen Node?
 - cache.ttl: When cache.enabled, how many seconds before cache expires.
-- debug: When set to debug, more messages are set e.g. in the response header.
+- debug: When `true`, the `Error` response header contains the forwarding error, if any.
 - firstK: Number of fastest successful responders from the latest health-check cycle considered by the selection strategy. The shipped config uses `2`; it falls back to `1` when unset. Each cycle still checks every available node once.
 - strategy: The strategy to pick the chosen node. This can be one of:
   - `first`: the first node that responds OK.
@@ -220,7 +225,7 @@ curl -s http://127.0.0.1:9091/metrics
 # HELP steem_lb_requests_total Total proxied requests.
 # TYPE steem_lb_requests_total counter
 steem_lb_requests_total 1024
-# HELP steem_lb_node_access_total Requests routed to each node.
+# HELP steem_lb_node_access_total Forwarding attempts routed to each node.
 # TYPE steem_lb_node_access_total counter
 steem_lb_node_access_total{server="https://api.steemit.com"} 512
 # HELP steem_lb_requests_per_second Requests per second over rolling windows.
@@ -297,7 +302,9 @@ docker run \
     -v /root/.acme.sh/:/root/.acme.sh/ \
     justyy/steem-load-balancer:latest
 
-## or simply
+## or tag the image with the local name that the scripts use
+source ./setup-env.sh
+docker tag justyy/steem-load-balancer:latest $DOCKER_IMAGE
 ./run.sh # or ./restart.sh
 ```
 
@@ -305,6 +312,7 @@ docker run \
 Use Docker Compose to build and run the load balancer:
 
 ```bash
+source ./setup-env.sh
 docker compose up --build -d
 ```
 
@@ -334,7 +342,7 @@ Use the following script i.e. [integration-tests.sh](./tests/integration-tests.s
 
 ```bash
 source ./setup-env.sh
-## on success, e1it code is 0.
+## on success, exit code is 0.
 ## on failure, exit code is 1.
 ./tests/integration-tests.sh
 ```
@@ -360,6 +368,7 @@ Install dependencies with `npm ci`, then use the scripts below. Run `npm run che
 | `npm run dev` | Start with auto-reload on file changes (`node --watch`). |
 | `npm run build` | Validate syntax for all shipped JavaScript files. |
 | `npm run build:docker` | Build the local `steem-load-balancer` Docker image. |
+| `npm run build:site` | Build the tutorial site in `dist/site/`. |
 | `npm test` | Run the unit test suite (Jest). |
 | `npm run test:watch` | Run tests in watch mode. |
 | `npm run test:integration` | Run the primary Docker integration test. |
@@ -380,13 +389,16 @@ npm run check
 ## Tools
 Tools are placed at [./tools](./tools/) directory.
 
+## Tutorial Site
+On pushes to `main`, CI publishes the [tutorial](https://doctorlai.github.io/steem-load-balancer/) in [./docs](./docs/). To turn Google AdSense on or off, or to change its client ID, edit [docs/site.json](./docs/site.json).
+
 ## View the Logs
 ```bash
 docker logs -f steem-load-balancer
 ```
 
 ## SSL Configuration
-If you have SSL certificates, provide the paths in the [config.yaml](./config.yaml) file. If SSL is not configured or the certificate files are missing, the server will default to HTTP.
+If you have SSL certificates, provide the paths in the [config.yaml](./config.yaml) file. If SSL is not configured or the certificate files are missing, the server will default to HTTP. With a self-signed certificate, set `HEALTHCHECK_ALLOW_SELF_SIGNED=true` in the container so that the Docker health check accepts it.
 
 ## Rate Limiting
 The rate limiting configuration prevents abuse by restricting the number of requests a user can make within a given time window. Adjust the rateLimit settings in [config.yaml](./config.yaml) as needed.
@@ -411,7 +423,7 @@ node src/index.js
 - SSL Certificate Issues: Ensure the SSL certificate and key files are in the correct format and paths are correctly specified.
 
 ## Choose a "stable" RPC node in your Steem App by using the Load Balancer Node
-See [this post](https://steemit.com/steem/@justyy/choose-a-stable-rpc-node-in-your-steem-app-by-using-the-load-balancer-node),
+See [this post](https://steemit.com/steem/@justyy/choose-a-stable-rpc-node-in-your-steem-app-by-using-the-load-balancer-node).
 
 ### Example: Dynamic RPC Node Selection with Fallback
 ```python
@@ -463,7 +475,7 @@ See the [changelog](./CHANGELOG.md), [security policy](./SECURITY.md),
 policies and release history.
 
 ## Contributing?
-Contribution are absolutely welcome! Please follow the guidance [here](./CONTRIBUTING.md) and [CODE OF CONDUCT](./CODE_OF_CONDUCT.md)
+Contributions are absolutely welcome! Please follow the guidance [here](./CONTRIBUTING.md) and [CODE OF CONDUCT](./CODE_OF_CONDUCT.md)
 
 ## Sibling Projects
 - [steem-proxy-cloudflare](https://github.com/DoctorLai/steem-proxy-cloudflare)
