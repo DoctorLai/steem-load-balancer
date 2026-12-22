@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Steem load balancer tutorial: run your own RPC endpoint</title>
+    <meta
+      name="description"
+      content="Run your own Steem RPC endpoint with Docker. It checks several Steem nodes, forwards each request to a healthy one, and retries on another node if one fails."
+    />
+    <meta
+      name="keywords"
+      content="Steem load balancer, Steem RPC node, Steem API, Steem blockchain, JSON-RPC proxy, reverse proxy, health check, failover, circuit breaker, Prometheus, Docker, Node.js"
+    />
+    <link
+      rel="canonical"
+      href="https://doctorlai.github.io/steem-load-balancer/"
+    />
+    <meta property="og:type" content="website" />
+    <meta
+      property="og:title"
+      content="Steem load balancer tutorial: run your own RPC endpoint"
+    />
+    <meta
+      property="og:description"
+      content="Run your own Steem RPC endpoint with Docker. It checks several Steem nodes, forwards each request to a healthy one, and retries on another node if one fails."
+    />
+    <meta
+      property="og:url"
+      content="https://doctorlai.github.io/steem-load-balancer/"
+    />
+    <meta name="twitter:card" content="summary" />
+    <script async src="https://doctorlai.github.io/ga.js"></script>
+    <!-- ADSENSE -->
+    <style>
+      :root {
+        color-scheme: light dark;
+        --surface: #f6f8fa;
+        --border: #d0d7de;
+        --link: #0645ad;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --surface: #252932;
+          --border: #4b515d;
+          --link: #ffde59;
+        }
+      }
+
+      body {
+        font:
+          1rem / 1.65 system-ui,
+          sans-serif;
+        margin: 2rem auto;
+        max-width: 48rem;
+        padding: 0 1rem;
+      }
+
+      h1,
+      h2 {
+        line-height: 1.2;
+      }
+
+      h2 {
+        margin-top: 2.5rem;
+      }
+
+      a,
+      a:visited {
+        color: var(--link);
+      }
+
+      pre {
+        background: var(--surface);
+        border-radius: 0.35rem;
+        font-size: 0.875rem;
+        overflow-x: auto;
+        padding: 0.75rem 1rem;
+      }
+
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+
+      th,
+      td {
+        border: 1px solid var(--border);
+        padding: 0.4rem 0.75rem;
+        text-align: left;
+      }
+
+      dt {
+        margin-top: 1rem;
+      }
+
+      footer {
+        border-top: 1px solid var(--border);
+        margin-top: 2.5rem;
+        padding-top: 1rem;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Steem load balancer tutorial</h1>
+      <p>
+        Steem apps read and write the blockchain through RPC nodes, which can go
+        down or fall behind. Steem Load Balancer gives your app one address. It
+        checks a list of nodes about every 5 seconds, forwards each request to a
+        healthy one, and retries on another node if that one fails. In this
+        tutorial you run it with Docker, send it a request, choose its nodes,
+        and turn on HTTPS.
+      </p>
+      <p>
+        <a href="https://github.com/DoctorLai/steem-load-balancer"
+          >Source code</a
+        >
+        ·
+        <a
+          href="https://github.com/DoctorLai/steem-load-balancer#configuration-options"
+          >All options</a
+        >
+        ·
+        <a href="https://hub.docker.com/r/justyy/steem-load-balancer"
+          >Docker image</a
+        >
+      </p>
+    </header>
+    <main>
+      <h2>What you need</h2>
+      <ul>
+        <li>
+          Docker. You can also
+          <a href="#nodejs">run the load balancer with Node.js</a>.
+        </li>
+        <li>curl, to send test requests.</li>
+      </ul>
+
+      <h2>1. Start the load balancer</h2>
+      <pre><code>docker run -d --name steem-load-balancer \
+  -p 127.0.0.1:9091:9091 \
+  justyy/steem-load-balancer:latest</code></pre>
+      <p>
+        It listens on port 9091, and <code>127.0.0.1</code> makes it reachable
+        only from your own machine. After a few seconds, ask it which nodes are
+        healthy:
+      </p>
+      <pre><code>curl -s http://127.0.0.1:9091/health</code></pre>
+      <p>The response includes these fields:</p>
+      <pre><code>"status": "OK",
+"nodes": ["https://api2.justyy.com", "https://api.justyy.com", "https://api.steemit.com"],
+"healthy_nodes": ["https://api.justyy.com", "https://api.steemit.com", "https://api2.justyy.com"]</code></pre>
+      <p>
+        A healthy node answers within 3 seconds, runs Steem 0.23.0 or newer, and
+        is at most 500 blocks behind the newest block that any node reported.
+      </p>
+
+      <h2>2. Send a request</h2>
+      <p>
+        Steem nodes accept JSON-RPC requests over HTTP POST. This one asks for
+        the hardfork version of the blockchain:
+      </p>
+      <pre><code>curl -si http://127.0.0.1:9091 -d '{
+  "jsonrpc": "2.0", "id": 1,
+  "method": "condenser_api.get_hardfork_version", "params": []
+}'</code></pre>
+      <p>
+        The body is the node's own response, and the <code>Server</code> header
+        names the node that sent it:
+      </p>
+      <pre><code>Server: https://api.justyy.com
+
+{"jsonrpc":"2.0","result":"0.23.0","id":1}</code></pre>
+      <p>
+        Open <code>http://127.0.0.1:9091</code> in a browser to see how many
+        requests each node has received, and how many of them failed.
+      </p>
+
+      <h2>3. Use it in your app</h2>
+      <p>
+        Replace the address of the RPC node in your app with the address of the
+        load balancer. For example, with
+        <a href="https://github.com/steemit/steem-js">steem-js</a>:
+      </p>
+      <pre><code>steem.api.setOptions({ url: "http://127.0.0.1:9091" });</code></pre>
+
+      <h2>4. Choose the nodes</h2>
+      <p>Download the default configuration:</p>
+      <pre><code>curl -O https://raw.githubusercontent.com/DoctorLai/steem-load-balancer/main/config.yaml</code></pre>
+      <p>In <code>config.yaml</code>, edit the list of nodes:</p>
+      <pre><code>nodes:
+  - "https://api.steemit.com"
+  - "https://api.justyy.com"
+  - "https://api.moecki.online"</code></pre>
+      <p>
+        Then set <code>strategy</code>. It picks one of the first two nodes that
+        passed the latest check. To consider more nodes, raise
+        <code>firstK</code>.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Strategy</th>
+            <th scope="col">Node it picks</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>max_jussi_number</code></td>
+            <td>The one with the newest block (default)</td>
+          </tr>
+          <tr>
+            <td><code>lowest_latency</code></td>
+            <td>The one that answered the check fastest</td>
+          </tr>
+          <tr>
+            <td><code>latest_version</code></td>
+            <td>The one with the newest Steem version</td>
+          </tr>
+          <tr>
+            <td><code>weighted</code></td>
+            <td>A random one, in proportion to its <code>weights</code></td>
+          </tr>
+          <tr>
+            <td><code>random</code></td>
+            <td>A random one</td>
+          </tr>
+          <tr>
+            <td><code>first</code></td>
+            <td>The first one that passed the check</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>Replace the container with one that uses your file:</p>
+      <pre><code>docker rm -f steem-load-balancer
+docker run -d --name steem-load-balancer \
+  -p 127.0.0.1:9091:9091 \
+  -v "$PWD/config.yaml:/app/config.yaml:ro" \
+  -e CACHE_ENABLED=true -e CACHE_TTL=3 \
+  --restart unless-stopped \
+  justyy/steem-load-balancer:latest</code></pre>
+      <p>
+        <code>config.yaml</code> takes some values from environment variables.
+        The two set here keep each client on the same node for up to 3 seconds.
+        The others are optional, so ignore the warning about them at the top of
+        the log.
+      </p>
+      <p>
+        After you edit <code>config.yaml</code> again, run
+        <code>docker restart steem-load-balancer</code>.
+      </p>
+
+      <h2>5. Monitor it</h2>
+      <p>
+        <code>/health</code> returns HTTP 200 while at least one node is
+        healthy, and HTTP 503 otherwise. Docker checks it every 30 seconds and
+        shows the result in <code>docker ps</code>.
+      </p>
+      <p>
+        <code>/metrics</code> has the request and error counts of each node in
+        the Prometheus format:
+      </p>
+      <pre><code>curl -s http://127.0.0.1:9091/metrics</code></pre>
+
+      <h2>6. Turn on HTTPS</h2>
+      <p>
+        To let other machines use the load balancer, give it a certificate for
+        your domain. This example uses a Let's Encrypt certificate for
+        <code>rpc.example.com</code>:
+      </p>
+      <pre><code>docker rm -f steem-load-balancer
+docker run -d --name steem-load-balancer \
+  -p 443:9091 \
+  -v "$PWD/config.yaml:/app/config.yaml:ro" \
+  -v /etc/letsencrypt:/etc/letsencrypt:ro \
+  -e SSL_CERT_PATH=/etc/letsencrypt/live/rpc.example.com/fullchain.pem \
+  -e SSL_KEY_PATH=/etc/letsencrypt/live/rpc.example.com/privkey.pem \
+  -e CACHE_ENABLED=true -e CACHE_TTL=3 \
+  --restart unless-stopped \
+  justyy/steem-load-balancer:latest</code></pre>
+      <p>
+        Check that <code>docker logs steem-load-balancer</code> shows
+        <code>HTTPS server is running</code>. If a certificate file is missing,
+        the load balancer serves plain HTTP on the same port. It reads the
+        certificate when it starts, so restart it after each renewal.
+      </p>
+      <p>
+        Anyone who can reach the load balancer can now send requests through it
+        and read
+        <code>/metrics</code>.
+      </p>
+
+      <h2 id="nodejs">Run it without Docker</h2>
+      <p>With Node.js 22 or newer:</p>
+      <pre><code>git clone https://github.com/DoctorLai/steem-load-balancer.git
+cd steem-load-balancer
+npm ci --omit=dev
+source ./setup-env.sh
+npm start</code></pre>
+      <p>
+        <code>setup-env.sh</code> sets the environment variables that
+        <code>config.yaml</code> uses. To change the port, edit
+        <code>port</code> in <code>config.yaml</code>.
+      </p>
+
+      <h2>Troubleshooting</h2>
+      <dl>
+        <dt>HTTP 503 with <code>Failed to choose node</code></dt>
+        <dd>
+          No node passed the latest check. The log gives the reason for each
+          node after
+          <code>Health check failed for</code>.
+        </dd>
+        <dt>HTTP 429 with <code>Too Many Requests</code></dt>
+        <dd>
+          The client sent more than 600 requests in 10 seconds. To allow more,
+          change
+          <code>rateLimit</code> in <code>config.yaml</code>. Behind another
+          proxy, all clients share one limit, because the load balancer sees
+          only the address of the proxy.
+        </dd>
+        <dt><code>No nodes provided in the configuration.</code></dt>
+        <dd>
+          The <code>nodes</code> list in <code>config.yaml</code> is empty.
+        </dd>
+      </dl>
+
+      <h2>Update it</h2>
+      <pre><code>docker pull justyy/steem-load-balancer:latest
+docker rm -f steem-load-balancer</code></pre>
+      <p>Then repeat your last <code>docker run</code> command.</p>
+    </main>
+    <footer>
+      <p>
+        This page uses Google Analytics and may show Google AdSense ads. Both
+        use cookies. The load balancer itself has neither.
+        <a
+          href="https://github.com/DoctorLai/steem-load-balancer/blob/main/PRIVACY.md#tutorial-site"
+          >Privacy policy</a
+        >
+        ·
+        <a href="https://adssettings.google.com/"
+          >Opt out of personalized ads</a
+        >
+      </p>
+      <p>
+        <a
+          href="https://github.com/DoctorLai/steem-load-balancer/blob/main/SUPPORT.md"
+          >Get help</a
+        >
+        ·
+        <a href="https://doctorlai.github.io/awesome-steem/"
+          >More Steem tools</a
+        >
+      </p>
+    </footer>
+  </body>
+</html>

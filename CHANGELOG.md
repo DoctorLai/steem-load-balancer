@@ -13,6 +13,8 @@ project follows [Semantic Versioning](https://semver.org/).
   `healthCheck.maxAgeMs`) on a fixed schedule with one shared `plimit`
   concurrency limit; client requests no longer trigger probes.
 - `healthy_nodes` and `last_health_check` fields on `/health`.
+- Tutorial site in `docs/`, published to GitHub Pages by CI. `docs/site.json`
+  turns AdSense on or off.
 
 ### Changed
 

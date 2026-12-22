@@ -5,23 +5,28 @@
 [![Code style: Prettier](https://img.shields.io/badge/code_style-prettier-ff69b4.svg?logo=prettier&logoColor=white)](https://prettier.io)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Privacy: no telemetry](https://img.shields.io/badge/privacy-no_telemetry-2ea44f.svg)](PRIVACY.md)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/DoctorLai/steem-load-balancer)
+
+[![Docker pulls](https://img.shields.io/docker/pulls/justyy/steem-load-balancer)](https://hub.docker.com/r/justyy/steem-load-balancer)
+[![Docker image size](https://img.shields.io/docker/image-size/justyy/steem-load-balancer/latest)](https://hub.docker.com/r/justyy/steem-load-balancer)
+[![Docker stars](https://img.shields.io/docker/stars/justyy/steem-load-balancer)](https://hub.docker.com/r/justyy/steem-load-balancer)
+
+<details>
+<summary>Repository activity and languages</summary>
 
 [![JavaScript](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FDoctorLai%2Fsteem-load-balancer%2Fbadges%2F.github%2Fbadges%2Fjavascript.json)](https://github.com/DoctorLai/steem-load-balancer)
 [![Top language](https://img.shields.io/github/languages/top/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer)
 [![Repo size](https://img.shields.io/github/repo-size/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer)
 [![Last commit](https://img.shields.io/github/last-commit/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer/commits/main)
 [![Commit activity](https://img.shields.io/github/commit-activity/m/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer/commits/main)
-[![Stars](https://img.shields.io/github/stars/DoctorLai/steem-load-balancer?logo=github)](https://github.com/DoctorLai/steem-load-balancer/stargazers)
-[![Watchers](https://img.shields.io/github/watchers/DoctorLai/steem-load-balancer?logo=github)](https://github.com/DoctorLai/steem-load-balancer/watchers)
+[![Stars](https://img.shields.io/github/stars/DoctorLai/steem-load-balancer?logo=github)](https://github.com/DoctorLai/steem-load-balancer)
+[![Watchers](https://img.shields.io/github/watchers/DoctorLai/steem-load-balancer?logo=github)](https://github.com/DoctorLai/steem-load-balancer)
 [![Forks](https://img.shields.io/github/forks/DoctorLai/steem-load-balancer?logo=github)](https://github.com/DoctorLai/steem-load-balancer/forks)
 [![Open issues](https://img.shields.io/github/issues/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer/issues)
 [![Open PRs](https://img.shields.io/github/issues-pr/DoctorLai/steem-load-balancer)](https://github.com/DoctorLai/steem-load-balancer/pulls)
 
-[![Docker pulls](https://img.shields.io/docker/pulls/justyy/steem-load-balancer)](https://hub.docker.com/r/justyy/steem-load-balancer)
-[![Docker image size](https://img.shields.io/docker/image-size/justyy/steem-load-balancer/latest)](https://hub.docker.com/r/justyy/steem-load-balancer)
-[![Docker stars](https://img.shields.io/docker/stars/justyy/steem-load-balancer)](https://hub.docker.com/r/justyy/steem-load-balancer)
+</details>
 
+Follow the [tutorial](https://doctorlai.github.io/steem-load-balancer/) to set it up step by step.
 Here is the [AI-generated documentation](https://deepwiki.com/DoctorLai/steem-load-balancer/) by Deep-Wiki.
 
 ## Overview
@@ -360,6 +365,7 @@ Install dependencies with `npm ci`, then use the scripts below. Run `npm run che
 | `npm run dev` | Start with auto-reload on file changes (`node --watch`). |
 | `npm run build` | Validate syntax for all shipped JavaScript files. |
 | `npm run build:docker` | Build the local `steem-load-balancer` Docker image. |
+| `npm run build:site` | Build the tutorial site in `dist/site/`. |
 | `npm test` | Run the unit test suite (Jest). |
 | `npm run test:watch` | Run tests in watch mode. |
 | `npm run test:integration` | Run the primary Docker integration test. |
@@ -379,6 +385,9 @@ npm run check
 
 ## Tools
 Tools are placed at [./tools](./tools/) directory.
+
+## Tutorial Site
+On pushes to `main`, CI publishes the [tutorial](https://doctorlai.github.io/steem-load-balancer/) in [./docs](./docs/). To turn Google AdSense on or off, or to change its client ID, edit [docs/site.json](./docs/site.json).
 
 ## View the Logs
 ```bash
