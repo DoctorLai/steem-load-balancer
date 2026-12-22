@@ -30,8 +30,12 @@ function probe(mod, options) {
   });
 }
 
+// A certificate for a public hostname never names 127.0.0.1, so only the
+// certificate chain is verified.
 const healthy =
-  (await probe(https, allowSelfSigned ? { rejectUnauthorized: false } : {})) ||
-  (await probe(http, {}));
+  (await probe(https, {
+    rejectUnauthorized: !allowSelfSigned,
+    checkServerIdentity: () => undefined,
+  })) || (await probe(http, {}));
 
 process.exit(healthy ? 0 : 1);

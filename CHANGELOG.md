@@ -44,6 +44,12 @@ project follows [Semantic Versioning](https://semver.org/).
   amplified slow upstreams into clustered timeouts and "Failed to choose node".
 - Reject nodes whose `jussi_num` is not an integer instead of corrupting the
   latest-block tracking used to drop lagging nodes.
+- The Docker health check no longer reports containers that serve HTTPS as
+  unhealthy. It connects to `127.0.0.1`, which a public certificate does not
+  name, so it now verifies only the certificate chain.
+- When an upstream times out, the `error` field contains the message instead of
+  `{}`.
+- `run.sh` passes `DEBUG` to the container.
 
 ## 1.1.0 - 2026-07-21
 

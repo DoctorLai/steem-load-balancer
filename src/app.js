@@ -1,7 +1,7 @@
 import { Mutex } from "async-mutex";
 import express from "express";
 import cors from "cors";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import https from "https";
 import compression from "compression";
 import helmet from "helmet";
@@ -389,13 +389,15 @@ function createApp(config, deps = {}) {
     }
 
     if (forwardingError || !result) {
+      // A plain Error, such as a timeout, would serialize to {}.
+      const error = { ...forwardingError, message: forwardingError?.message };
       data = {
         status_code: 500,
-        error: forwardingError,
+        error,
         __load_balancer_version__: proxy_version,
       };
       if (config.debug === true) {
-        res.setHeader("Error", JSON.stringify(forwardingError));
+        res.setHeader("Error", JSON.stringify(error));
       }
     } else {
       try {

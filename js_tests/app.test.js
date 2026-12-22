@@ -541,7 +541,9 @@ describe("createApp circuit breaker integration", () => {
     const proxied = await request(app).get("/");
     // Single node fails open, so the request still returns (with a 500 payload).
     expect(proxied.body.status_code).toBe(500);
-    expect(proxied.headers.error).toBe("{}");
+    const error = { message: "upstream exploded" };
+    expect(proxied.body.error).toEqual(error);
+    expect(JSON.parse(proxied.headers.error)).toEqual(error);
 
     const health = await request(app).get("/health");
     // Each failed attempt counts; the default retry_count of 3 reuses the
